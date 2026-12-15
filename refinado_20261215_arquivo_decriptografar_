@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import base64
+import os
+from pathlib import Path
+
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+
+TAMANHO_SALT = 16
+ITERACOES_PBKDF2 = 600_000
+
+
+def gerar_chave(senha: str, salt: bytes) -> bytes:
+    """
+    Deriva uma chave criptográfica a partir da senha.
+    """
+    if not senha:
+        raise ValueError("A senha não pode ser vazia.")
+
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=ITERACOES_PBKDF2,
+    )
+
+    return base64.urlsafe_b64encode(
+        kdf.derive(senha.encode("utf-8"))
+    )
+
+
+def criptografar_zip(
+    caminho_zip: str | Path,
+    caminho_saida: str | Path,
+    senha: str,
+) -> None:
+    """
+    Criptografa um arquivo ZIP e salva o resultado como texto Base64.
+
+    O arquivo gerado contém:
+    - salt;
+    - dados criptografados;
+    - tudo codificado em Base64.
+    """
+    caminho_zip = Path(caminho_zip)
+    caminho_saida = Path(caminho_saida)
+
+    if not caminho_zip.exists():
+        raise FileNotFoundError(
+            f"Arquivo ZIP não encontrado: {caminho_zip}"
+        )
+
+    if caminho_zip.suffix.lower() != ".zip":
+        raise ValueError("O arquivo de entrada precisa ser um ZIP.")
+
+    dados_originais = caminho_zip.read_bytes()
+
+    salt = os.urandom(TAMANHO_SALT)
+    chave = gerar_chave(senha, salt)
+
+    criptografador = Fernet(chave)
+    dados_criptografados = criptografador.encrypt(dados_originais)
+
+    # O salt precisa acompanhar os dados para recriar a chave posteriormente.
+    pacote = salt + dados_criptografados
+
+    texto_base64 = base64.b64encode(pacote).decode("ascii")
+
+    caminho_saida.write_text(
+        texto_base64,
+        encoding="utf-8",
+    )
+
+    print(f"Arquivo criptografado criado em: {caminho_saida}")
+
+
+def descriptografar_zip(
+    caminho_criptografado: str | Path,
+    caminho_zip_saida: str | Path,
+    senha: str,
+) -> None:
+    """
+    Lê o texto Base64, descriptografa os dados e recupera o ZIP original.
+    """
+    caminho_criptografado = Path(caminho_criptografado)
+    caminho_zip_saida = Path(caminho_zip_saida)
+
+    if not caminho_criptografado.exists():
+        raise FileNotFoundError(
+            f"Arquivo criptografado não encontrado: "
+            f"{caminho_criptografado}"
+        )
+
+    texto_base64 = caminho_criptografado.read_text(
+        encoding="utf-8"
+    ).strip()
+
+    try:
+        pacote = base64.b64decode(
+            texto_base64,
+            validate=True,
+        )
+    except ValueError as erro:
+        raise ValueError(
+            "O arquivo não contém um Base64 válido."
+        ) from erro
+
+    if len(pacote) <= TAMANHO_SALT:
+        raise ValueError("Arquivo criptografado inválido ou incompleto.")
+
+    salt = pacote[:TAMANHO_SALT]
+    dados_criptografados = pacote[TAMANHO_SALT:]
+
+    chave = gerar_chave(senha, salt)
+    criptografador = Fernet(chave)
+
+    try:
+        dados_originais = criptografador.decrypt(
+            dados_criptografados
+        )
+    except InvalidToken as erro:
+        raise ValueError(
+            "Senha incorreta ou arquivo criptografado corrompido."
+        ) from erro
+
+    caminho_zip_saida.write_bytes(dados_originais)
+
+    print(f"ZIP recuperado em: {caminho_zip_saida}")
+
+
+if __name__ == "__main__":
+    senha = input("Digite a senha: ")
+
+    # Criptografa o ZIP e cria um arquivo de texto Base64.
+    criptografar_zip(
+        caminho_zip=r"/home/vinicius/Documentos/CENTRAL DE CONHECIMENTO/Plano_de_trabalho_2026-12-16.md.zip",
+        caminho_saida=r"/home/vinicius/Documentos/20261215 - Arquivo Decriptografar - Plano_de_trabalho_2026-12-16.txt",
+        senha=senha,
+    )
+
+    # Para testar a recuperação, remova o comentário abaixo:
+    #
+    # descriptografar_zip(
+    #     caminho_criptografado="minha_pasta_criptografada.txt",
+    #     caminho_zip_saida="minha_pasta_recuperada.zip",
+    #     senha=senha,
+    # )
+
+
+6MjVS7L4in28aFl2DHO5smdBQUFBQUJySU1vRmtvYl9zUVltRE1BVVVvaUNPNk93RlFqeEJ3ZjdUUmRJZWxIZmx6TjU2ampwVDVPbEZROU1oalhPU1BjNDhSbVo1anYxVGFmVG1rZWpZN1l0S0JWRjNJOGFsbGp5WWdLWENZa2tGdkR1eURrYTNJeGZLYVdVUWRPODR5azk0MzN1RGpyYTlhWjJ4NVFnYXhjeW04clowMXIyZFA0V01LdDVETGc1aGJYM253cTJIeEt1ekVfc195THJIOFBWUGI3dU9KWmIyUnFqWHZYYUNjc21IN2Zkbkh4c2NwZWQxQWM3amdoVUxDNXFPX2tIVkY3UlRXSFlhVndSSjFBN3hxU2ZjOWVuR1hNRUpZYXJMaEhyOFRrZU9Tb0dOR0ROTk5PRkc5ZVZ2VWFQUWhTdXJleExrVDNXQmMxa2xVbnNxSk1jMUdoSEgxdXVEVjRZVUVfUHhCQWVUZ2F5ZldEWjE2Zktpa1VpLVptanZBVlFBQ3BjbGxRR2tIcVhwZHRYc09lX0ZTeDItbUQtbFoxb0FPb2JTS25aNm9JNGRER19LR1RWemNLaGhRZ0hHRlZWWTNMQVRoMlFqLVF0Qk5NN2l5UXQzeWtNV3RkcFFiTklidHpucGlROUQwRFZRT1FXdEZFUUUxRDAzYzBuRTFDZHNlZDY1ejY1eFdYTFBYZ3NyeXMxUmkzZ1pHOUotWGNTTlZacnF3OTNRYmY2Z180NmtTand5Yy1vOEhseUFzV3hyaHA3Q1A4VkJ1Vk1YUmV5OF92ZG1SVmdXTXNfaWJRLUpBd2U2ZktsTlk1QnhjTnNKcEVzaXhvamN6OUV4OG1ndGlJaTNHR3hzbHdfaTIwekg0Zzc2TnFYMHNGSjloV2M2SWhZN2VuN3dqZUd4RjZ0Zlk1RW56ZXBxRU5JZU1JX3piVHFfVkZVZVdYZ0puSHktNy10RDF4UGZEZFc2SG9nay1BNXhJdW0tZVQ4TEpLUFVqZGs5QVVMeTlNMGFoMUhjb1R5WWRYTE5SeUdUSXV2X0ViN2ZZMW1UYTFXR3gzLV90TFh0blRwV3dWRDBscUlRZ0o4LTFlWTR0MHNPQ2Z6bzBBTEphN1B5QjJLOGVGOFNlQU8wekxRZWxqdTBLcmtuZk9KTDRXRW5ZVG90OTVSS1dFZkZVODVQWlBuekpuT0JrOENIRExubzNvbnRuQmRNemtXdlFDcGxHS1NpUHZLWDVDbC1uTlduLTZESmNjVFJObmpWVTVva1E2YUhBSG9TamNYekYxODE2cWg5djJKTTdYdDFVUGhLVE1PR0ZIbmJaWGdndERhYkJ2TVhjOVd6d2Y5Q1I0VzZqX28yZGlscXZ6WjZnSmV3NUFiOU5oMnhxeG1lRGk1MGRPTUdwQkUzWnAxNmtERFFkbXgxRnczMlo3WjN2YkpnZ2stb1BhR1NyT2ZrU2l2dmpSSWdvdWVidGhxOXdOS2ZUSEJFd214WmUwRENGeVBib1lKQVhLNDh0TlYwWXJOdm5haDFYRWhOalVsYUhBMnFCM2FFNlVhRWRCNm9UZTRmZ0VPSGUtRFU4UmxyeVZaa0IxYTA4M2dtcTV2dDcySDFyUk5YX2Nwc01fM0JudXdCeHczYmVLa0V0ZUFybXk0X0lRT0ZLVGR6MEdIVWhORmFya0hsaTRucHIwTFhSNzZGTkY4SlFTNF90SmRwUWFzUUFIM0g0UDcyMnd6U2ZhSV9XcFp3X3pFNTkyZDQtNEdzS1hUcXJ0bVRXcEhvemNzYi1FLWNZR3QzNGVoVlhGS2pGM1dsV2ZSRG5MUDdseGloQmJmazhVZUh3Vk92R3AteEZ0WTlCTEVjWTNfVjRGQ3N2ZVp4aEtfRTNPMlFBdGZ5X2t0eDAxQkJKRWw4MGJOTWdsRGRCWVhjalJVaW1IV1o4S3cwUkpxRmhZMmdGRVotZElxZVZQbWwyREwxY184OGZJNTlWSWpkOHN6VDNQaC1kT0JkdEJ3N2xrekFtanFndjVSY185Y2ZWQkxJN3ZKVFV3eDA2THV3b1dISTd1U1ZNbmo1ZkYzQ1VwazJXTVpjYmZ4LTFFZk1HcEFQWER4cldxd3F3cW9nN2Z2ZFJ0X1M5WWt3bVRlWFl5U0dpdGxhMjVkbFl6M29oYVZRNkZUZHNXZTl3aEhpbGc3N3B5ekZqTklQMlMyeEN2LWxQaFBHc2l4bi1haWpEanAzNS1qSGg4MXB2R0toVzc2X3hyRVRsZGJJeVkwd1lCaTl2dWg2YldpNUFCX2xHRDh6ZW1IbGMySDhNcFQ2alFuT21sY2FKN3V3OTdhSVNRa2J4SGNfNk52blVJYUQ0ZFEzVzc2VjRqc0t1N3d0QzBWNTVKM3RFeXF4STJDWXJld3FIZUc3SzF4Tk1ZM1dRa21pSjUtSV9DY2syNlkxNXo5R3FoaWp5RXp1QktYS2pEUWo4eURrbC1seWV4eHpwbWRkQUUxTGVKbndoU2dvM1dwVnYtOF8yd0dKLVY4dGdGMkVRYjJIRzRvaHRSWnVsbHZoRHRLX0I5X2czX05pbnlXbjR4bFhSSzlOT2c5NWJIcTVKRmxtNlp0T2Fkd0d0b3JSQkNTeTFsMVZOZUYzMm9OZHpKaFlMMzBqUm9Ld1lQMG9hbTl3WEFDRm9ZNWF6bzZheGt1NlRzR1J4OEtWSmloNmdGYVB5M0VZWlZ5RmdxWkNqNUxWRGRTS0FlMW9sUTBLNzl4b2U2Q2tSLWRLMEZQeUhpc1M0ZHpVZ0JyT3dNd0J0cDAyUlpCa0tzSndGdWhvZDl2UGhTRkFxa01hLWVoaG91OHlFNHBiUGNBcFhQcHV0NjdyRXhraTh1SjhYNEVyUkV3Wl9qbUw3SGdrNGxUVFpXV2xpR002UnZwbEJYS2dUMWxyUnM1UFJSRmJJdzhrbDI1bFVKeWpKVGd1UU0yVHN2ZTRpQnNWZ3gxaDlWbXEybm85MmVTTVlETnBQS3plT09uNEVQNzBSek0xMGxjSE1GYkw5VDEydU9lcFJNdGM4OW94cmYwVjFENHoybENkYkNyaVNRc05HeXpCOU8wRXpKc1Q2MUhmbEFwczhfWTFhdG5YWkRiNVlpQ0FxRmowR3BkRjFpb05tUWNjVU43LW9JeE9fQ0g2aUpJdG1yZW5ZbWoxbi1qa1Z6SUtNQ3FVa3FYWHVRcmtkTEtnRFJKd0FKcy1rS0c1cWxVMjVnNHFseWYzM252eGhscXdhVmVvZmI0enNRSS13UW10WHR3WjBqQnN3TTBUdHlycVA2V25sTm56UFo3a25raVN5RWxRTk1pMzZIeGw2SGNBOUJQUzNhS0hnRlRNZjBLZ0pVZy1fbXB0bzBDam5yQy0weGdQVzZUU1MzWkZqOTlsbHA5WVNNd3JXV2pUb3VKYTFmVnY1NlBUYi1qR3N0SXEycUFSdFlEUTlqd053a25iVmRDX2dlZjNFRmVSSzJMRGtWTXdsZGN5RjBjOFVVVmNjSWJFX0VoYWxUYXI4REJJOWV4Y3RhVTFlOUlkb2VYOExvODBSSFJnbmV5VUloWExxR2o5aWZpMUczNDM4Mm1ZMGNDa3NHNFJSWFROak13RnZBWWJnQnVsek5tN2tiakZjNEl5Y2xUVjNGZFVUS3NBcVlHOEJlWTJXNkRDeVFyLUJ2dzNNZTFoT1ZFMjAzWWdqZHVhcWtqVGNhTGxPTk1ad0RHS1ktemxZTEFNRUhvSU9ETzVUd1VWbkFjY3c5N3ZjOVg0ZG4zeW1JMDRLT1RueFhYM0ZXVGVOam5KdlRjWW1xM1psZGU2c2x3aTZlN0k0TzVXNW9tRDdWOHVESkQxdmhoejNJM2c1ODBnTzlNQUc1OF9UcV9mTVYwRkF0blo4OVY5MjRTdW1jMDZ3NTZJQV82SlJsSi0tamRQWUpRc0hrWlkxcWtvSWlhOWY2Sm80dllVWm5YWk1jOTNsdXlpYjFsQ1JFMEh3WEktRnVLQjVyS2FUaVZ3YTJmSFg4Q0FWNGV4MmNuV0JHZGtvbUxHcHVBRHRzTkthUDdVNXdnRDg2RVh1RW1IamZwcUhncVR0dmtSTUlGTjhtWkRJRlRfR25qSjl1VGRBV2ZmMjlBeHg0ZmliRm95OEthc3V4RlYzaXNmbl9PMzE3SDQyakowZUo4QWxhMlZTQm9vZVBtZHFPMC1CaFl6NXYyRTZOVXpaUjJaa2MzRU1yTHZCUHhkZEpsSkM4VXdQREJ1My15d1dzcVVMeks3UVdRd21wQXQ2cFZnZ0FSTkMyZjVqejBNZVQ5Mml6Y1YxamJobkEzYm9oZzliVVRPb0JHNmlKUFFROUlHT196Sm9sd2RSUTdYVWZpTGxDUHJyTEVFaU9OWkJfUXVIal9aWEJqVVZiZy1OQU9EaWhlVFJTVDBwR0NONjdjS3pxTkw3cDlzNXBodTFOT2JMd211dkwwOVNXRk9nOGlaOW9XQWM1NkhlRDFTQnVRRGhQWW1FYVhpX0hLQmJWOFlSaDNCZ21iYVVLcm1DR0w2RVRRa0xndkxhN19jZ0xlT3dWaWJHTVJIeTN3YTdmMFZod0hnaDRiSDB3MWVsTHB5MXpVa2o1b1pjQzROMHZUUWtaYW41cFVwcDlHVk9tYmZOWkFzSm1nalV4dDFlTk5tWDZTNDRkYjVTQlVkUk9TaDdYRlhEbG4xTDNGa01QNUIwSGdxNGxWSkV2bGdtVG41YjdVX194V3JYdFRwY1haWkNGeWRXSFpFRnBVYUlBZTJXVTR1RUxRdHNrZ0RFRG5pNWJITGVjdGJSWk9EWDlzc08xbUxyZXdwd19ZemhSSFZuOENlVks4YkZpZ0NBaHZQeThNRFpicmJ4TTROUWxoUEFHT083Vm9Kb1ZyWWhkTTdfdjVYR0lsVUFrTWtteEtEeUZZcXVpSGFtS2dabDZDdmtDX0JmNG5wbG9KdF83c0xoZWJmd2g5dWJrMFIwRkNJdmtkaW9vUFJfSjhZNDZ1Y3VUdVBjdm8zbjlsMnBRY2tsVmVzckRienVkUUdFeFRvdldZWkxxWWcxTXZqUmpZd2pRZ2ZXWnpYMzVOYWJmUVQwY3hHSWlLbzZNX3dnMVFJMkpvSjA2R3NMRlA3Zk9GVS1EU2M5WjA0RzVZRU00aFphWXlNNE93T2lJa19qTkE5a3NUT2JpZWV2RDBjd1c1VjNadUl1UlEzRHZaMUhXeFZwdUJ1Y1dWUTFRTjBPYldtelZjd0JvVXhGVV8tT2xTTUR5T2pJRUszYkxmMVgzRjFFZk1xV3VmNWE3WnQwNzhOaS1jVTF0d3pya0N3ZXM1cjRuN2tiQ1NrYU50TVB0U3VwY29EYS0yTFBtc1FHSGJ2OTFBSXg5RGFQQnlHWGpLSG1mLXM0MlJkZHRJTGk0UC1Xd1ZlRW1EUlVKQnJ5Z2l6YXd6VUZBOW9FbnN6U3VPak9CeHlGMGppZE44QzVrT1hZYlAwQXlFUUxvY2Nab204MGctOXVGNTN5bGtwVm4yNHZhS09GamhmNTc5a0dVel9oLUhKdnd6ZGtLYTBEcHhORi03Ui1mQ1lLb1h2MzdsRnM0QVZiUXhTeGZqeV80UkthbzhoNUVzMkFEbHg2QlVFZ0puMk9NOUN4RTNnc01VSEFMV1gtRlNxSGFUb0xkaVBRU2hzSE91WEJRYWFpbjM5eGZidUdPMXJDN0c4STl1Sk5uSndjR3ZVemloUW1XU3VZejM5aWhuVmxUb081SDk2MDhaVGtVUWVpOUlITk1BT2ZGZGVPX3lNbC1xSnR1ZVNKVGRxZU5ZVVBjblVtRmFBMmU2dW5WdTNKUkpkXzQ2STZZZnd0ZGtIZzc3Ymw0ZnhZS282alhOX1c0cjNmdllaSzluTl8zakZUdVNYdlNFS2pBNUdaMkpDR3dydVhTWHhFRzdsS3cwTmE5dkFBU0l3WE9Jb2NYbFlJNlNkNjg1X2xxbXFYQWFLa29QUmExS2E5akQ2dV9lZXpSbi1pbFVfc0l3bEdBcGVmdWRmV0tHRGwwM2tSYUUyMlJRRUR0NmJCblFGVGVucE81SmFscXhyM1V2RXJYWEtGaENyZklYVzlXZWpFaFlacEFLS3cyTklmS2lSeGhOZDhXRkNBd1lSMjE5M0NVXzg5bzlSa1V2NGx4WmlRUmRXVlBPTzc5QnMtUzhSRjI5Z0Fia0FiOVBqbmhDemV0RWNSMGgwMjRtQWRBbTVHYkRHdjdGVUdkU1hZRlJJUFpsSG1qRjdSZnN6Vi1td1dPWmY2NmNFZURkOGw2OTNDTFljS080dnJ2Y0EzNkdGVWRUdU03cFY2Szlfb0tjenRnR0JweGU2VkFwNVBmX05qUnQyMXIweUhtVTZpUlllQXljeDR3XzVzUjdnZDdndXdFc2lkZGladDZCVTBoWHJPbWI4MkhycmsxNGNaV19aRkR4ZzN2eHF6RkoxU2tkdkVrUmVTVGJhVTBPQUNPMHd6NXdGSFFyQWxUMVRwRE9WV0J2ZXBQaWhFSldHeWFUTF80UVVEemFPcFc4bUx1RVMzclFHbko5ekdSRnhVSERoYk9Wbm5Vd0VxbXRlNzVpZnNka2xQQlZ0S2V0elVhTDN2YnM5TjdXcHVvZTlPSmpfcUd4RU5LRkVJRUxPbnpQTzN3cVdPSl96cFBneDYxMGhkMVg3eVRjdU9wS2JidWdTdXdETUVqNEpsMHJQNXJhNzBVVVBFNzVmYzdUWkdTRzZNc1VKaXVGcWhNZ1NYNkZBU01wV194VjNOXzkxTl9tQzNtMjZKWlIwaldYeFd6UkxqRmFRcnBXOVp5alNQOVJuenZQZC00a3NYOU1SM045WjlLSkNGdUM4blpYOUIwLXhjQlNjXzBhSEpxempmQTJMbVExd1BiNmJQTDVyVjRJWjhCZkZNUFNDSTh6anI0Q0hXRFptT0FtSldkdkprdUMzMzRhekd4ZENCNUFOcWFWRHJ5dVgxMG5hc1BzWWZscVZYYWI4d1VPaHMwcW9xVlFCSDVNNzRWNUt1Rm1pWlR6R1ViWkVaYXdXa1R5RHFuX0tGem9pR3A4Y2NsNWZ1WXE2MWJDNU9iZkFTSEZNSHB6Qms2SWNpdXhJenJOdGQyRGpDRl9rZVhKakF4QVlReXFIcXF1bGJUSWQ4WDZkUFJwS2pUZ0N5b3dGRE9yeWJpaWpETTMwN0xmUVlnVUVabkRKRDR5WUozWGdrVklBWU9RVHNDcHRTNmhKTEE0MkRhY0taci1reW1NbGhQdzlLR1BsWGlsa0VDVXFsUmdQbHl2SU43aXRSdkx1WWs1NlVvUkczQXk2elk2UDNjTWhFWFQ5djltWEstYkEyWWJadzdlU1cwbGtTNTkxbHlRTVBzdnE1eF9Ba08yS0M0SzlsZTg3SjNzdklDY3BYSjdIejNwUXpLSVg0ZEVqM1VSRlRMbm5QMGI1WlgwYjhlLVo2eEx4VFBUYkUxOGlGdXU4cWhMRXZiR2YtZ0p5VU44eE1NYW9hNlRVSkFSUGVVY25pSzBsX2xzZGxkRFFqbkJpUW4wLUs3RHJNa1J6TjZKbW9yUnl6NXZoT2t0RWJGTDh6UjhTdl91eHhoUXJieklQaTdaRGlvR2JTNk5PdzBmcG9FX2xzZS1CR2lRREZGbHBqWlI2ay1JNHF4dnRiR1hZdy0zUkRSbXgwND0=
